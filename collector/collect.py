@@ -146,6 +146,20 @@ def candles(resolution, seconds_back):
              "o": round(o, 1), "h": round(h, 1), "l": round(l, 1), "c": round(c, 1)}
             for t, o, h, l, c in zip(r["ticks"], r["open"], r["high"], r["low"], r["close"])]
 
+def to_4h(h1):
+    """1ч свечи -> 4ч, границы 00/04/08/12/16/20 UTC (как на Binance)."""
+    out = {}
+    for r in h1:
+        d = datetime.strptime(r["t_utc"], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        k = d.replace(hour=d.hour - d.hour % 4)
+        b = out.get(k)
+        if b is None:
+            out[k] = {"t_utc": k.strftime("%Y-%m-%d %H:%M"), "t_berlin": k.astimezone(BERLIN).strftime("%Y-%m-%d %H:%M"),
+                      "o": r["o"], "h": r["h"], "l": r["l"], "c": r["c"]}
+        else:
+            b["h"] = max(b["h"], r["h"]); b["l"] = min(b["l"], r["l"]); b["c"] = r["c"]
+    return [out[k] for k in sorted(out)]
+
 def write_csv(path, rows, fields):
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields); w.writeheader(); w.writerows(rows)
@@ -190,8 +204,9 @@ def main():
                     round(L["sp"] / L["sc"], 3), round(L["net"])])
 
     f = ["t_utc", "t_berlin", "o", "h", "l", "c"]
-    write_csv(os.path.join(OUT, "candles_4h.csv"), candles("240", 120 * 4 * 3600), f)
-    write_csv(os.path.join(OUT, "candles_1h.csv"), candles("60", 168 * 3600), f)
+    h1 = candles("60", 120 * 4 * 3600)  # Deribit не даёт 4ч напрямую — собираем из 1ч
+    write_csv(os.path.join(OUT, "candles_4h.csv"), to_4h(h1), f)
+    write_csv(os.path.join(OUT, "candles_1h.csv"), h1[-168:], f)
     p1 = os.path.join(OUT, "candles_1m.csv")
     write_csv(p1, merge_1m(p1, candles("1", 8 * 3600)), f)
     print(text)
