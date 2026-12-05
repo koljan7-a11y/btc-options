@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BTC опционные уровни</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: тихий ночной деск трейдера, точные цифры без украшений
+   IDEA: опционная «лестница» страйков, как стакан у брокера
+   PICTURE: зеркальные бары OI (путы слева, коллы справа) + колонка GEX, линии спота / max pain / gamma flip
+   COLOUR and TYPE: сливово-чёрный фон, мятные коллы, розовые путы, лиловые ориентиры; Inter Tight 300 + Inter
+   LAYOUT: цифры-ориентиры сверху, лестница на всю ширину, таблица крупнейших страйков ниже */
+:root{color-scheme:dark;--bg:#1a0f1f;--panel:#24162b;--line:#3a2a42;--ink:#f6eef8;--mute:#b3a3bd;--call:#5ee0b0;--put:#ff8fa3;--dusk:#8f7aa8;--flip:#e6c0ff;--gp:#8fc1ff;--gn:#c78bff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px);max-width:1280px;margin:0 auto}
+h1{font:300 clamp(30px,4.4vw,48px)/1.05 "Inter Tight",Inter,sans-serif;margin:0 0 6px;text-wrap:balance}
+.mute{color:var(--mute);font-size:14px}
+button,select,input{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 14px}
+button{cursor:pointer}button:hover{border-color:var(--dusk)}:focus-visible{outline:2px solid var(--flip);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctl label{font-size:13px;color:var(--mute);display:flex;flex-direction:column;gap:2px}
+#status{min-height:22px;margin-top:8px}
+.err{background:#3b1420;border:1px solid var(--put);border-radius:10px;padding:14px 16px;margin-top:14px;display:none}
+</style>
+<section class="band">
+  <div class="top">
+    <div>
+      <h1>Опционные уровни BTC</h1>
+      <div class="mute">Deribit · открытый интерес по страйкам, max pain, гамма-экспозиция</div>
+    </div>
+    <div class="ctl">
+      <label>Экспирация<select id="exp"><option value="all">Все экспирации</option></select></label>
+      <label>Диапазон<select id="rng"><option value="10">±10%</option><option value="15">±15%</option><option value="20" selected>±20%</option><option value="30">±30%</option></select></label>
+      <label>&nbsp;<button id="refresh" type="button">Обновить</button></label>
+      <label>&nbsp;<button id="copy" type="button" style="border-color:var(--flip)">Копировать для Claude</button></label>
+    </div>
+  </div>
+  <div id="status" class="mute"></div>
+  <div id="err" class="err"></div>
+</section>
+
+<style>
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.kpi{background:var(--panel);padding:14px 16px}
+.kpi b{display:block;font:500 clamp(22px,2.6vw,28px)/1.1 "Inter Tight",Inter,sans-serif;white-space:nowrap;margin:4px 0 2px}
+.kpi span{font-size:13px;color:var(--mute)}
+.kpi small{font-size:13px;white-space:nowrap}
+.c{color:var(--call)}.p{color:var(--put)}.f{color:var(--flip)}.d{color:var(--dusk)}
+</style>
+<section class="band" style="padding-top:0">
+  <div class="kpis" id="kpis">
+    <div class="kpi"><span>Цена BTC (индекс)</span><b id="kSpot">—</b><small class="mute">Deribit BTC index</small></div>
+    <div class="kpi"><span>Max Pain</span><b class="d" id="kMp">—</b><small id="kMpD" class="mute"></small></div>
+    <div class="kpi"><span>Колл-стена (сопротивление)</span><b class="c" id="kCw">—</b><small id="kCwD" class="mute"></small></div>
+    <div class="kpi"><span>Пут-стена (поддержка)</span><b class="p" id="kPw">—</b><small id="kPwD" class="mute"></small></div>
+    <div class="kpi"><span>Gamma flip</span><b class="f" id="kFl">—</b><small id="kFlD" class="mute"></small></div>
+    <div class="kpi"><span>Put / Call по OI</span><b id="kPcr">—</b><small id="kOi" class="mute"></small></div>
+  </div>
+  <p class="mute" id="nearest" style="margin:10px 0 0"></p>
+</section>
+
+<style>
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 14px 8px}
+.fig{position:relative;min-height:340px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--mute);padding:8px 2px 4px}
+.legend i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:6px;border-radius:2px}
+</style>
+<section class="band" style="padding-top:0">
+  <div class="card">
+    <div class="fig" id="fig"><svg id="chart" role="img" aria-label="Открытый интерес и гамма-экспозиция по страйкам"></svg></div>
+    <div class="legend">
+      <span><i style="background:var(--put)"></i>Путы OI</span>
+      <span><i style="background:var(--call)"></i>Коллы OI</span>
+      <span><i style="background:var(--gp)"></i>GEX +: рынок гасит движения</span>
+      <span><i style="background:var(--gn)"></i>GEX −: рынок усиливает движения</span>
+      <span><i style="background:var(--ink)"></i>Цена</span>
+      <span><i style="background:var(--dusk)"></i>Max Pain</span>
+      <span><i style="background:var(--flip)"></i>Gamma flip</span>
+    </div>
+  </div>
+</section>
+
+<style>
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th{font-weight:600;color:var(--mute);font-size:13px}
+th:first-child,td:first-child,th:last-child,td:last-child{text-align:left}
+h2{font:500 22px/1.2 "Inter Tight",Inter,sans-serif;margin:0 0 10px}
+details{margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
+details p{max-width:72ch;color:var(--mute);font-size:15px}
+pre,.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<section class="band" style="padding-top:0">
+  <h2>Крупнейшие страйки</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>Страйк</th><th>От цены</th><th>Коллы OI</th><th>Путы OI</th><th>Net GEX на 1%</th><th>Роль</th></tr></thead><tbody id="tb"></tbody></table></div>
+
+  <div class="ctl" style="margin-top:16px">
+    <button id="csv" type="button">Скачать историю снимков (CSV)</button>
+    <span class="mute" id="snapInfo"></span>
+  </div>
+
+  <details>
+    <summary>Как читать скринер</summary>
+    <p><b>Колл-стена</b> — страйк выше цены с наибольшим OI в коллах. Часто работает как сопротивление и как цель для фиксации лонга. <b>Пут-стена</b> — то же ниже цены, часто поддержка.</p>
+    <p><b>Max Pain</b> — цена, при которой покупатели опционов выбранной экспирации теряют больше всего. Обычно тянет цену к себе только за 1–3 дня до крупной экспирации (Deribit — пятница, 08:00 UTC).</p>
+    <p><b>GEX</b> считается по Блэку–Шоулзу с допущением, что маркетмейкеры в шорте по путам и в лонге по коллам у клиентов (стандартная условность). Плюс: выше gamma flip хеджирование гасит движения, рынок склонен к диапазону. Минус: ниже flip хеджирование их усиливает. Это ориентир, а не факт о позициях.</p>
+    <p>Снимки сохраняются в этом браузере при каждом обновлении (каждые 5 минут, пока страница открыта). Позже по ним можно проверить, держатся ли уровни на истории.</p>
+  </details>
+</section>
+
+<script>
+{
+const API='https://www.deribit.com/api/v2/public/';
+const MON={JAN:0,FEB:1,MAR:2,APR:3,MAY:4,JUN:5,JUL:6,AUG:7,SEP:8,OCT:9,NOV:10,DEC:11};
+const SK='btcOptSnaps_v1';
+const $=id=>document.getElementById(id);
+let rows=[],spot=0,last=null;
+const num=n=>Math.round(Math.abs(n)).toLocaleString('ru-RU');
+const usd=n=>(n<0?'−':'')+'$'+num(n);
+const big=n=>{const a=Math.abs(n),s=n<0?'−':'';return a>=1e9?s+'$'+(a/1e9).toFixed(2)+' млрд':a>=1e6?s+'$'+(a/1e6).toFixed(1)+' млн':a>=1e3?s+'$'+(a/1e3).toFixed(0)+' тыс':s+'$'+Math.round(a)};
+const dist=k=>(k>=spot?'+':'−')+'$'+num(k-spot)+' от цены';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const setStatus=t=>{$('status').textContent=t};
+
+function parse(name){
+  const p=name.split('-');if(p.length!==4)return null;
+  const m=p[1].match(/^(\d{1,2})([A-Z]{3})(\d{2})$/);if(!m||MON[m[2]]===undefined)return null;
+  return{exp:Date.UTC(2000+ +m[3],MON[m[2]],+m[1],8),expL:p[1],k:+p[2],type:p[3]};
+}
+const pdf=x=>Math.exp(-x*x/2)/Math.sqrt(2*Math.PI);
+function gamma(S,K,iv,T){if(!(iv>0)||!(T>0))return 0;const v=iv*Math.sqrt(T);const d1=(Math.log(S/K)+0.5*iv*iv*T)/v;return pdf(d1)/(S*v)}
+const yrs=e=>Math.max((e-Date.now())/31536e6,1/8760);
+function gexOf(r,S){const g=gamma(S,r.k,r.iv,yrs(r.exp))*r.oi*S*S*0.01;return r.type==='C'?g:-g}
+const gexAt=(S,list)=>list.reduce((t,r)=>t+gexOf(r,S),0);
+
+async function get(m){const r=await fetch(API+m);if(!r.ok)throw new Error('HTTP '+r.status);const j=await r.json();if(j.error)throw new Error(j.error.message||'API error');return j.result}
+
+async function load(){
+  setStatus('Загрузка данных Deribit…');$('err').style.display='none';
+  try{
+    const [idx,book]=await Promise.all([get('get_index_price?index_name=btc_usd'),get('get_book_summary_by_currency?currency=BTC&kind=option')]);
+    spot=+idx.index_price;const now=Date.now();
+    rows=book.map(b=>{const p=parse(b.instrument_name);if(!p||p.exp<=now)return null;return{...p,oi:+b.open_interest||0,iv:(+b.mark_iv||0)/100}}).filter(r=>r&&r.oi>0);
+    if(!rows.length)throw new Error('Пустой ответ по опционам');
+    fillExp();render();snapshot();
+    setStatus('Обновлено '+new Date().toLocaleTimeString('ru-RU')+' · '+rows.length+' контрактов с открытым интересом · автообновление каждые 5 минут');
+  }catch(e){
+    setStatus('');const el=$('err');el.style.display='block';
+    el.innerHTML='<b>Не удалось получить данные Deribit.</b><br>'+esc(e.message)+'<br><span class="mute">Откройте сохранённый файл прямо в Chrome (двойной клик). Внутри окон предпросмотра запросы к внешним сайтам заблокированы. Проверьте интернет и нажмите «Обновить».</span>';
+  }
+}
+
+function fillExp(){
+  const s=$('exp'),cur=s.value,m=new Map();
+  for(const r of rows){const o=m.get(r.exp)||{l:r.expL,oi:0};o.oi+=r.oi;m.set(r.exp,o)}
+  const opts=[...m.entries()].sort((a,b)=>a[0]-b[0]);
+  s.innerHTML='<option value="all">Все экспирации</option>'+opts.map(([e,o])=>'<option value="'+e+'">'+esc(o.l)+' · '+esc(big(o.oi*spot))+'</option>').join('');
+  s.value=[...s.options].some(o=>o.value===cur)?cur:'all';
+}
+const sel=()=>{const v=$('exp').value;return v==='all'?rows:rows.filter(r=>String(r.exp)===v)};
+
+function aggregate(list){
+  const m=new Map();
+  for(const r of list){let s=m.get(r.k);if(!s)m.set(r.k,s={k:r.k,c:0,p:0,g:0});r.type==='C'?s.c+=r.oi:s.p+=r.oi;s.g+=gexOf(r,spot)}
+  return [...m.values()].sort((a,b)=>b.k-a.k);
+}
+function maxPain(list){
+  const ks=[...new Set(list.map(r=>r.k))];let best=null,bv=Infinity;
+  for(const K of ks){let v=0;for(const r of list)v+=r.oi*(r.type==='C'?Math.max(0,K-r.k):Math.max(0,r.k-K));if(v<bv){bv=v;best=K}}
+  return best;
+}
+function gammaFlip(list){
+  const pts=[];for(let i=0;i<=120;i++){const S=spot*(0.7+i*0.005);pts.push([S,gexAt(S,list)])}
+  let best=null;
+  for(let i=1;i<pts.length;i++){const[a,ga]=pts[i-1],[b,gb]=pts[i];if(ga===0||ga*gb<0){const x=ga===0?a:a+(b-a)*(ga/(ga-gb));if(best===null||Math.abs(x-spot)<Math.abs(best-spot))best=x}}
+  return best;
+}
+
+function compute(list){
+  const agg=aggregate(list);
+  let sc=0,sp=0;for(const r of list)r.type==='C'?sc+=r.oi:sp+=r.oi;
+  const up=agg.filter(s=>s.k>spot),dn=agg.filter(s=>s.k<spot);
+  const cw=up.length?up.reduce((a,b)=>b.c>a.c?b:a):null;
+  const pw=dn.length?dn.reduce((a,b)=>b.p>a.p?b:a):null;
+  return{agg,sc,sp,cw,pw,mp:maxPain(list),fl:gammaFlip(list),net:gexAt(spot,list)};
+}
+
+function render(){
+  const list=sel();if(!list.length)return;
+  last=compute(list);const L=last;
+  $('kSpot').textContent=usd(spot);
+  $('kMp').textContent=L.mp?usd(L.mp):'—';$('kMpD').textContent=L.mp?dist(L.mp):'';
+  $('kCw').textContent=L.cw?usd(L.cw.k):'—';$('kCwD').textContent=L.cw?dist(L.cw.k)+' · '+big(L.cw.c*spot):'';
+  $('kPw').textContent=L.pw?usd(L.pw.k):'—';$('kPwD').textContent=L.pw?dist(L.pw.k)+' · '+big(L.pw.p*spot):'';
+  $('kFl').textContent=L.fl?usd(L.fl):'нет в ±30%';
+  $('kFlD').textContent=(L.fl?dist(L.fl)+' · ':'')+(L.net>=0?'сейчас GEX +':'сейчас GEX −');
+  $('kPcr').textContent=L.sc?(L.sp/L.sc).toFixed(2):'—';
+  $('kOi').textContent='OI всего '+big((L.sc+L.sp)*spot);
+  // ближайшая экспирация
+  const ne=Math.min(...rows.map(r=>r.exp)),nl=rows.filter(r=>r.exp===ne),nmp=maxPain(nl),noi=nl.reduce((t,r)=>t+r.oi,0);
+  const h=Math.max(0,(ne-Date.now())/36e5);
+  $('nearest').textContent='Ближайшая экспирация: '+nl[0].expL+' (через '+(h<48?Math.round(h)+' ч':Math.round(h/24)+' дн')+'), OI '+big(noi*spot)+', max pain '+usd(nmp)+' ('+dist(nmp)+').';
+  table(L);draw();
+}
+
+function table(L){
+  const top=[...L.agg].sort((a,b)=>(b.c+b.p)-(a.c+a.p)).slice(0,12).sort((a,b)=>b.k-a.k);
+  $('tb').innerHTML=top.map(s=>{
+    const role=L.cw&&s.k===L.cw.k?'<span class="c">Колл-стена</span>':L.pw&&s.k===L.pw.k?'<span class="p">Пут-стена</span>':s.k===L.mp?'<span class="d">Max Pain</span>':'';
+    return '<tr><td><b>'+usd(s.k)+'</b></td><td>'+(s.k>=spot?'+':'−')+'$'+num(s.k-spot)+'</td><td class="c">'+big(s.c*spot)+'</td><td class="p">'+big(s.p*spot)+'</td><td>'+big(s.g)+'</td><td>'+role+'</td></tr>';
+  }).join('');
+}
+
+function draw(){
+  if(!last)return;
+  const fig=$('fig'),s=$('chart'),rng=+$('rng').value/100;
+  const st=last.agg.filter(a=>a.k>=spot*(1-rng)&&a.k<=spot*(1+rng));
+  if(!st.length){s.innerHTML='';return}
+  const narrow=fig.clientWidth<520,rh=narrow?16:19,top=30,fs=narrow?11:12;
+  fig.style.height=(top+st.length*rh+12)+'px';
+  const W=s.clientWidth,H=s.clientHeight;
+  const lw=narrow?54:72,oiW=(W-lw)*0.62,gW=W-lw-oiW-8,cx=lw+oiW/2,gx=lw+oiW+8+gW/2;
+  const mOI=Math.max(...st.map(a=>Math.max(a.c,a.p)))||1,mG=Math.max(...st.map(a=>Math.abs(a.g)))||1;
+  const yOf=price=>{
+    for(let i=0;i<st.length-1;i++){const a=st[i].k,b=st[i+1].k;if(price<=a&&price>=b)return top+(i+(a-price)/(a-b))*rh+rh/2}
+    return price>st[0].k?top+rh/2:top+(st.length-1)*rh+rh/2;
+  };
+  let o='<text x="'+cx+'" y="16" fill="#b3a3bd" font-size="'+fs+'" text-anchor="middle">← путы · OI · коллы →</text>';
+  o+='<text x="'+gx+'" y="16" fill="#b3a3bd" font-size="'+fs+'" text-anchor="middle">'+(narrow?'GEX':'Net GEX на 1%')+'</text>';
+  o+='<line x1="'+cx+'" x2="'+cx+'" y1="'+(top-4)+'" y2="'+(H-6)+'" stroke="#3a2a42"/><line x1="'+gx+'" x2="'+gx+'" y1="'+(top-4)+'" y2="'+(H-6)+'" stroke="#3a2a42"/>';
+  st.forEach((a,i)=>{
+    const y=top+i*rh,bh=rh-5,cwk=last.cw&&a.k===last.cw.k,pwk=last.pw&&a.k===last.pw.k;
+    const pw=a.p/mOI*(oiW/2-4),cw=a.c/mOI*(oiW/2-4),gw=Math.abs(a.g)/mG*(gW/2-2);
+    o+='<text x="'+(lw-8)+'" y="'+(y+bh/2+4)+'" fill="'+(cwk||pwk?'#f6eef8':'#b3a3bd')+'" font-size="'+fs+'" text-anchor="end"'+(cwk||pwk?' font-weight="600"':'')+'>'+(narrow?(a.k/1000)+'k':'$'+num(a.k))+'</text>';
+    o+='<rect x="'+(cx-pw)+'" y="'+(y+2)+'" width="'+pw+'" height="'+bh+'" rx="2" fill="#ff8fa3" opacity="'+(pwk?1:.72)+'"/>';
+    o+='<rect x="'+cx+'" y="'+(y+2)+'" width="'+cw+'" height="'+bh+'" rx="2" fill="#5ee0b0" opacity="'+(cwk?1:.72)+'"/>';
+    o+='<rect x="'+(a.g>=0?gx:gx-gw)+'" y="'+(y+2)+'" width="'+gw+'" height="'+bh+'" rx="2" fill="'+(a.g>=0?'#8fc1ff':'#c78bff')+'" opacity=".8"/>';
+  });
+  const mark=(p,col,label,dash)=>{if(!p||p<st[st.length-1].k||p>st[0].k)return;const y=yOf(p);
+    o+='<line x1="'+lw+'" x2="'+W+'" y1="'+y+'" y2="'+y+'" stroke="'+col+'" stroke-width="1.5"'+(dash?' stroke-dasharray="5 4"':'')+'/>';
+    o+='<text x="'+(W-4)+'" y="'+(y-4)+'" fill="'+col+'" font-size="'+fs+'" text-anchor="end" paint-order="stroke" stroke="#24162b" stroke-width="4">'+label+' '+usd(p)+'</text>'};
+  mark(last.mp,'#8f7aa8','Max Pain',true);mark(last.fl,'#e6c0ff','Flip',true);mark(spot,'#f6eef8','Цена',false);
+  s.innerHTML=o;
+}
+
+function snapshot(){
+  if(!last)return;
+  try{
+    const a=JSON.parse(localStorage.getItem(SK)||'[]');
+    const all=compute(rows);
+    a.push({t:new Date().toISOString(),spot:Math.round(spot),maxpain_all:all.mp,callwall:all.cw?all.cw.k:'',putwall:all.pw?all.pw.k:'',flip:all.fl?Math.round(all.fl):'',pcr:(all.sp/all.sc).toFixed(3),netgex:Math.round(all.net)});
+    while(a.length>5000)a.shift();
+    localStorage.setItem(SK,JSON.stringify(a));
+    $('snapInfo').textContent='Снимков сохранено: '+a.length;
+  }catch(e){$('snapInfo').textContent='История в этом браузере недоступна'}
+}
+$('csv').addEventListener('click',()=>{
+  let a=[];try{a=JSON.parse(localStorage.getItem(SK)||'[]')}catch(e){}
+  if(!a.length){$('snapInfo').textContent='Снимков пока нет';return}
+  const cols=Object.keys(a[0]),csv=[cols.join(';'),...a.map(r=>cols.map(c=>r[c]).join(';'))].join('\n');
+  const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));l.download='btc_options_snapshots.csv';document.body.appendChild(l);l.click();l.remove();
+});
+
+function summary(){
+  if(!rows.length)return '';
+  const L=compute(rows),u=v=>v?usd(v)+' ('+dist(v)+')':'нет';
+  const out=['Опционы BTC, Deribit, '+new Date().toLocaleString('ru-RU'),
+    'Цена (индекс): '+usd(spot),
+    'Все экспирации: OI '+big((L.sc+L.sp)*spot)+', put/call '+(L.sp/L.sc).toFixed(2)+', net GEX '+big(L.net)+' на 1% ('+(L.net>=0?'плюс':'минус')+')',
+    'Max Pain (все): '+u(L.mp),'Колл-стена: '+u(L.cw&&L.cw.k)+(L.cw?', '+big(L.cw.c*spot):''),
+    'Пут-стена: '+u(L.pw&&L.pw.k)+(L.pw?', '+big(L.pw.p*spot):''),'Gamma flip: '+u(L.fl&&Math.round(L.fl)),'','Ближайшие экспирации:'];
+  const ex=[...new Set(rows.map(r=>r.exp))].sort((a,b)=>a-b).slice(0,4);
+  for(const e of ex){const l=rows.filter(r=>r.exp===e),c=compute(l),h=(e-Date.now())/36e5;
+    out.push('- '+l[0].expL+' (через '+(h<48?Math.round(h)+' ч':Math.round(h/24)+' дн')+'): OI '+big((c.sc+c.sp)*spot)+', P/C '+(c.sc?(c.sp/c.sc).toFixed(2):'-')+', max pain '+u(c.mp)+', колл-стена '+u(c.cw&&c.cw.k)+', пут-стена '+u(c.pw&&c.pw.k))}
+  out.push('','Крупнейшие страйки (все экспирации): страйк | коллы OI | путы OI | net GEX на 1%');
+  for(const s of [...L.agg].sort((a,b)=>(b.c+b.p)-(a.c+a.p)).slice(0,15).sort((a,b)=>b.k-a.k))
+    out.push(usd(s.k)+' ('+(s.k>=spot?'+':'−')+'$'+num(s.k-spot)+') | '+big(s.c*spot)+' | '+big(s.p*spot)+' | '+big(s.g));
+  return out.join('\n');
+}
+$('copy').addEventListener('click',async()=>{
+  const t=summary(),b=$('copy');if(!t){b.textContent='Нет данных';return}
+  try{await navigator.clipboard.writeText(t)}catch(e){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove()}
+  b.textContent='Скопировано, вставь в чат';setTimeout(()=>{b.textContent='Копировать для Claude'},4000);
+});
+$('exp').addEventListener('change',render);
+$('rng').addEventListener('change',draw);
+$('refresh').addEventListener('click',load);
+const ro=new ResizeObserver(()=>draw());ro.observe($('fig'));
+load();setInterval(load,5*60*1000);
+}
+</script>
+</body>
+</html>
