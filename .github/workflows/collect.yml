@@ -1,0 +1,35 @@
+name: Сбор данных BTC
+
+on:
+  schedule:
+    # через 2 минуты после закрытия каждой 4ч свечи (время UTC)
+    - cron: "2 0,4,8,12,16,20 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Собрать данные Deribit
+        run: python collector/collect.py
+      - name: Сохранить в репозиторий
+        run: |
+          git config user.name "btc-collector"
+          git config user.email "btc-collector@users.noreply.github.com"
+          git add data
+          git diff --cached --quiet && exit 0
+          git commit -m "Данные $(TZ=Europe/Berlin date '+%Y-%m-%d %H:%M')"
+          for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 5; done
+          exit 1
