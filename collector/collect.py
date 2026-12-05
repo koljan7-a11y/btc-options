@@ -1,7 +1,7 @@
 """Сборщик данных для BTC-агента.
 
 Запускается GitHub Actions раз в 4 часа (и вручную).
-Берёт с Deribit: индекс BTC, опционную цепочку, свечи BTC-PERPETUAL (4ч, 1ч, 1м).
+Берёт с Deribit: индекс BTC и опционную цепочку. Свечи (4ч, 1ч, 1м) — с Binance Futures BTCUSDT.
 Пишет в репозиторий:
   data/latest.txt        — сводка опционов (тот же текст, что кнопка «Копировать для Claude»)
   data/latest.json       — то же в машинном виде
@@ -136,15 +136,44 @@ def summary(rows, spot, now):
     return "\n".join(out), L
 
 
-# ---------- свечи ----------
+# ---------- свечи (Binance Futures BTCUSDT, запасной вариант — Binance spot) ----------
+BINANCE_SOURCES = [
+    ("Binance Futures BTCUSDT", "https://fapi.binance.com/fapi/v1/klines"),
+    ("Binance Spot BTCUSDT (запасной: фьючерсы недоступны)", "https://data-api.binance.vision/api/v3/klines"),
+]
+CANDLE_SOURCE = None
+
+def _klines(url, interval, start_ms, end_ms):
+    out = []
+    while start_ms < end_ms:
+        q = f"{url}?symbol=BTCUSDT&interval={interval}&startTime={start_ms}&endTime={end_ms}&limit=1000"
+        req = urllib.request.Request(q, headers={"User-Agent": "btc-options-collector"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            batch = json.load(r)
+        if not batch: break
+        out += batch
+        start_ms = batch[-1][0] + 1
+        if len(batch) < 1000: break
+    return out
+
 def candles(resolution, seconds_back):
+    global CANDLE_SOURCE
+    interval = {"60": "1h", "1": "1m"}[resolution]
     end = int(time.time() * 1000); start = end - seconds_back * 1000
-    r = get("get_tradingview_chart_data", instrument_name="BTC-PERPETUAL",
-            start_timestamp=start, end_timestamp=end, resolution=resolution)
-    return [{"t_utc": datetime.fromtimestamp(t / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M"),
-             "t_berlin": datetime.fromtimestamp(t / 1000, BERLIN).strftime("%Y-%m-%d %H:%M"),
-             "o": round(o, 1), "h": round(h, 1), "l": round(l, 1), "c": round(c, 1)}
-            for t, o, h, l, c in zip(r["ticks"], r["open"], r["high"], r["low"], r["close"])]
+    last_err = None
+    for name, url in BINANCE_SOURCES:
+        try:
+            raw = _klines(url, interval, start, end)
+            CANDLE_SOURCE = name
+            break
+        except Exception as e:
+            last_err = e
+    else:
+        raise RuntimeError(f"Binance недоступен: {last_err}")
+    return [{"t_utc": datetime.fromtimestamp(k[0] / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M"),
+             "t_berlin": datetime.fromtimestamp(k[0] / 1000, BERLIN).strftime("%Y-%m-%d %H:%M"),
+             "o": round(float(k[1]), 1), "h": round(float(k[2]), 1), "l": round(float(k[3]), 1), "c": round(float(k[4]), 1)}
+            for k in raw]
 
 def to_4h(h1):
     """1ч свечи -> 4ч, границы 00/04/08/12/16/20 UTC (как на Binance)."""
@@ -204,12 +233,14 @@ def main():
                     round(L["sp"] / L["sc"], 3), round(L["net"])])
 
     f = ["t_utc", "t_berlin", "o", "h", "l", "c"]
-    h1 = candles("60", 120 * 4 * 3600)  # Deribit не даёт 4ч напрямую — собираем из 1ч
+    h1 = candles("60", 120 * 4 * 3600)  # 4ч собираем из 1ч (границы 00/04/08/12/16/20 UTC)
     write_csv(os.path.join(OUT, "candles_4h.csv"), to_4h(h1), f)
     write_csv(os.path.join(OUT, "candles_1h.csv"), h1[-168:], f)
     p1 = os.path.join(OUT, "candles_1m.csv")
     write_csv(p1, merge_1m(p1, candles("1", 8 * 3600)), f)
-    print(text)
+    with open(os.path.join(OUT, "candles_source.txt"), "w") as fh:
+        fh.write(f"{CANDLE_SOURCE}\n")
+    print(text); print("Свечи:", CANDLE_SOURCE)
 
 
 if __name__ == "__main__":
