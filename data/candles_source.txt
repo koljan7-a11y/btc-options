@@ -1,1 +1,1 @@
-Binance Spot BTCUSDT (запасной: фьючерсы недоступны)
+Binance Futures BTCUSDT
