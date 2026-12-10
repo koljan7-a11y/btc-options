@@ -129,6 +129,20 @@ def summary(rows, spot, now):
         pc = f"{c['sp']/c['sc']:.2f}" if c["sc"] else "-"
         out.append(f"- {l[0]['expL']} (через {when}): OI {big((c['sc']+c['sp'])*spot)}, P/C {pc}, max pain {u(c['mp'])}, "
                    f"колл-стена {u(c['cw'] and c['cw']['k'])}, пут-стена {u(c['pw'] and c['pw']['k'])}")
+    # страйки рядом с ценой (±5%) — реальные уровни для часовых сделок
+    out += ["", "Страйки рядом с ценой (±5%, экспирации ближайших 14 дней): страйк | коллы OI | путы OI | net GEX на 1% | главная экспирация"]
+    near = [r for r in rows if abs(r["k"] - spot) <= spot * 0.05 and r["exp"] - now <= 14 * 86400]
+    if near:
+        Ln = compute(near, spot, now)
+        top_near = sorted(sorted(Ln["agg"], key=lambda s: -(s["c"] + s["p"]))[:8], key=lambda s: -s["k"])
+        for s_ in top_near:
+            byexp = {}
+            for r in near:
+                if r["k"] == s_["k"]: byexp[r["expL"]] = byexp.get(r["expL"], 0) + r["oi"]
+            main_exp = max(byexp, key=byexp.get)
+            out.append(f"{usd(s_['k'])} ({'+' if s_['k']>=spot else '−'}${num(s_['k']-spot)}) | {big(s_['c']*spot)} | {big(s_['p']*spot)} | {big(s_['g'])} | {main_exp}")
+    else:
+        out.append("нет")
     out += ["", "Крупнейшие страйки (все экспирации): страйк | коллы OI | путы OI | net GEX на 1%"]
     top = sorted(sorted(L["agg"], key=lambda s: -(s["c"] + s["p"]))[:15], key=lambda s: -s["k"])
     for s in top:
